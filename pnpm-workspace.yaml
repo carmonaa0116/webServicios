@@ -1,0 +1,8 @@
+# Lista blanca de paquetes que pueden ejecutar scripts de instalación (sección 0).
+# Ahora mismo ninguno lo necesita: sharp y unrs-resolver traen binarios precompilados.
+# Cualquier paquete nuevo con scripts de instalación se añade aquí justificándolo.
+onlyBuiltDependencies: []
+
+ignoredBuiltDependencies:
+  - sharp
+  - unrs-resolver

@@ -1,0 +1,21 @@
+version: 2
+updates:
+  # Dependencias de la aplicación (pnpm se gestiona con el ecosistema "npm").
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/Madrid
+    open-pull-requests-limit: 10
+    groups:
+      menores:
+        update-types: [minor, patch]
+
+  # GitHub Actions (fijadas por SHA; Dependabot actualiza el SHA y el comentario de versión).
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/Madrid
