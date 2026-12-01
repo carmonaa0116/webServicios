@@ -1,0 +1,212 @@
+# Copia de seguridad diaria cifrada de la base de datos de producción y de los buckets con
+# valor legal (sección 12.5), con prueba de restauración mensual.
+#
+# Mientras no exista el proyecto de producción faltan los secretos y la Action termina en
+# verde con un aviso en el resumen. Nunca copia staging (no tiene datos reales).
+#
+# Secretos necesarios (Settings → Secrets and variables → Actions):
+#   SUPABASE_DB_URL              cadena de conexión de producción (sesión, puerto 5432)
+#   BACKUP_PUBLIC_KEY            destinatario de age (age1…) con el que se cifra
+#   BACKUP_PRIVATE_KEY           identidad de age (AGE-SECRET-KEY-…), solo para la prueba de restauración
+#   R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET   destino (Cloudflare R2)
+#   SUPABASE_S3_ENDPOINT, SUPABASE_S3_REGION, SUPABASE_S3_ACCESS_KEY_ID, SUPABASE_S3_SECRET_ACCESS_KEY
+#                                acceso S3 a Supabase Storage para copiar los buckets
+name: Copia de seguridad
+
+on:
+  schedule:
+    - cron: "17 3 * * *" # todos los días a las 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      probar_restauracion:
+        description: "Hacer también la prueba de restauración"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: copia-seguridad
+  cancel-in-progress: false
+
+env:
+  RETENCION_DIAS: "30"
+  BUCKETS: "documentos-pro trabajos"
+  # Tablas que deben tener datos tras restaurar.
+  TABLAS_PRINCIPALES: "public.perfiles public.profesionales public.trabajos public.pagos"
+
+jobs:
+  copia:
+    name: Copiar y cifrar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      configurada: ${{ steps.secretos.outputs.configurada }}
+    steps:
+      - name: Comprobar secretos
+        id: secretos
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_PUBLIC_KEY: ${{ secrets.BACKUP_PUBLIC_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          faltan=""
+          for v in SUPABASE_DB_URL BACKUP_PUBLIC_KEY R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET; do
+            if [ -z "${!v}" ]; then faltan="$faltan $v"; fi
+          done
+          if [ -n "$faltan" ]; then
+            echo "configurada=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### ⚠️ Copia de seguridad no configurada"
+              echo "Faltan los secretos:$faltan."
+              echo "Es lo esperado hasta que exista el proyecto de producción; no se ha copiado nada."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "configurada=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Instalar pg_dump 17 y age
+        if: steps.secretos.outputs.configurada == 'true'
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-client-17 age
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+
+      - name: Volcar y cifrar la base de datos
+        if: steps.secretos.outputs.configurada == 'true'
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_PUBLIC_KEY: ${{ secrets.BACKUP_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          fecha="$(date -u +%Y-%m-%dT%H%M%SZ)"
+          echo "FECHA=$fecha" >> "$GITHUB_ENV"
+          # El volcado sin cifrar nunca toca el disco: va directo a age.
+          pg_dump --format=custom --no-owner --no-privileges "$SUPABASE_DB_URL" \
+            | age --recipient "$BACKUP_PUBLIC_KEY" --output "db-$fecha.dump.age"
+          test -s "db-$fecha.dump.age"
+
+      - name: Copiar y cifrar los buckets privados
+        if: steps.secretos.outputs.configurada == 'true'
+        env:
+          BACKUP_PUBLIC_KEY: ${{ secrets.BACKUP_PUBLIC_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.SUPABASE_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SUPABASE_S3_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ secrets.SUPABASE_S3_REGION }}
+          SUPABASE_S3_ENDPOINT: ${{ secrets.SUPABASE_S3_ENDPOINT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [ -z "$SUPABASE_S3_ENDPOINT" ]; then
+            echo "### ⚠️ Sin acceso S3 a Supabase Storage: no se han copiado los buckets" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          mkdir -p storage
+          for bucket in $BUCKETS; do
+            aws s3 sync "s3://$bucket" "storage/$bucket" --endpoint-url "$SUPABASE_S3_ENDPOINT" --only-show-errors
+          done
+          tar -C storage -cf - . | age --recipient "$BACKUP_PUBLIC_KEY" --output "storage-$FECHA.tar.age"
+          rm -rf storage
+
+      - name: Subir a R2 y aplicar la retención
+        if: steps.secretos.outputs.configurada == 'true'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          set -euo pipefail
+          endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          for f in db-*.age storage-*.age; do
+            [ -e "$f" ] || continue
+            aws s3 cp "$f" "s3://$R2_BUCKET/$f" --endpoint-url "$endpoint" --only-show-errors
+          done
+          limite="$(date -u -d "-$RETENCION_DIAS days" +%Y-%m-%dT%H:%M:%SZ)"
+          aws s3api list-objects-v2 --bucket "$R2_BUCKET" --endpoint-url "$endpoint" \
+            --query "Contents[?LastModified<'$limite'].Key" --output text \
+            | tr '\t' '\n' | grep -v '^None$' | grep -v '^$' \
+            | while read -r clave; do
+                aws s3 rm "s3://$R2_BUCKET/$clave" --endpoint-url "$endpoint" --only-show-errors
+              done
+          echo "### ✅ Copia $FECHA cifrada y subida (retención: $RETENCION_DIAS días)" >> "$GITHUB_STEP_SUMMARY"
+
+  restauracion:
+    name: Prueba de restauración (mensual)
+    needs: copia
+    if: needs.copia.outputs.configurada == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: restauracion-temporal
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - name: ¿Toca este mes?
+        id: toca
+        run: |
+          if [ "${{ inputs.probar_restauracion }}" = "true" ] || [ "$(date -u +%d)" = "01" ]; then
+            echo "si=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "si=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Instalar cliente de Postgres 17 y age
+        if: steps.toca.outputs.si == 'true'
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-client-17 age
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+
+      - name: Restaurar la última copia en una base de datos temporal
+        if: steps.toca.outputs.si == 'true'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          BACKUP_PRIVATE_KEY: ${{ secrets.BACKUP_PRIVATE_KEY }}
+          PGPASSWORD: restauracion-temporal
+        run: |
+          set -euo pipefail
+          umask 077
+          if [ -z "$BACKUP_PRIVATE_KEY" ]; then
+            echo "::error::Falta BACKUP_PRIVATE_KEY para la prueba de restauración"
+            exit 1
+          fi
+          endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          ultima="$(aws s3api list-objects-v2 --bucket "$R2_BUCKET" --prefix db- --endpoint-url "$endpoint" \
+            --query 'sort_by(Contents,&LastModified)[-1].Key' --output text)"
+          aws s3 cp "s3://$R2_BUCKET/$ultima" copia.age --endpoint-url "$endpoint" --only-show-errors
+          printf '%s\n' "$BACKUP_PRIVATE_KEY" > clave.txt
+          age --decrypt --identity clave.txt --output copia.dump copia.age
+          rm -f clave.txt copia.age
+          # Esquemas y extensiones que en Supabase ya existen.
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -c \
+            "create schema if not exists extensions; create extension if not exists pg_trgm schema extensions; create extension if not exists unaccent schema extensions; create extension if not exists pgcrypto schema extensions;"
+          # Solo se restauran los datos de negocio; las políticas que dependen de auth.* pueden fallar
+          # y no afectan a la comprobación.
+          pg_restore -h localhost -U postgres -d postgres --no-owner --no-privileges \
+            --schema=public --schema=private copia.dump || true
+          rm -f copia.dump
+          for tabla in $TABLAS_PRINCIPALES; do
+            filas="$(psql -h localhost -U postgres -tA -c "select count(*) from $tabla")"
+            echo "$tabla: $filas filas"
+            if [ "${filas:-0}" -lt 1 ]; then
+              echo "::error::La tabla $tabla está vacía o no se ha restaurado"
+              exit 1
+            fi
+          done
+          echo "### ✅ Prueba de restauración superada ($ultima)" >> "$GITHUB_STEP_SUMMARY"
