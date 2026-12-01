@@ -1,6 +1,6 @@
 # Fase 0: revisión del modelo de datos (Anexo A, v1 → v2)
 
-Estado: **propuesta, pendiente de tu aprobación**. No hay migraciones ni código. Cuando apruebes (con los cambios que decidas), consolido todo en `docs/modelo-datos.md` (v2), que pasa a ser la referencia de las migraciones de la fase 1b.
+Estado: **aprobada el 1 de diciembre de 2026, con todas las recomendaciones de la sección 1 (D1 a D9)**. Todo está consolidado en `docs/modelo-datos.md` (v2), que es la referencia de las migraciones de la fase 1b. Este documento se conserva como registro de los motivos.
 
 Cómo leerlo:
 
