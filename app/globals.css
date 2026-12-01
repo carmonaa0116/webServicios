@@ -1,0 +1,142 @@
+@import "tailwindcss";
+
+/*
+ * Tokens de diseño (sección 9). Los valores viven aquí como variables CSS y se exponen en
+ * Tailwind con @theme. tests/tokens-contraste.test.ts comprueba el contraste AA de las
+ * combinaciones de texto en modo claro y oscuro.
+ *
+ * El naranja teja de la marca (#E8743B) no llega a 4,5:1 con texto blanco (≈3,0:1), así que
+ * los botones principales usan un tono oscurecido (--acento-boton, ≈4,6:1) y el naranja
+ * original queda para elementos decorativos sin texto encima.
+ */
+:root {
+  color-scheme: light dark;
+
+  --fondo: #fbf8f4;
+  --superficie: #ffffff;
+  --superficie-suave: #f3eee7;
+  --borde: #e2dbd1;
+  --texto: #1f1b16;
+  --texto-suave: #6b635a;
+
+  --primario: #0f5e63;
+  --primario-hover: #0b4a4e;
+  --texto-sobre-primario: #ffffff;
+
+  --acento: #e8743b;
+  --acento-boton: #c2521d;
+  --acento-boton-hover: #a8441a;
+  --texto-sobre-acento: #ffffff;
+
+  --exito: #1e7a46;
+  --estrella: #b7791f;
+  --error: #b42318;
+  --foco: #0f5e63;
+
+  --sombra-suave: 0 1px 2px rgb(31 27 22 / 0.06), 0 4px 12px rgb(31 27 22 / 0.06);
+  --sombra-media: 0 2px 4px rgb(31 27 22 / 0.08), 0 8px 24px rgb(31 27 22 / 0.08);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fondo: #141210;
+    --superficie: #1d1a17;
+    --superficie-suave: #26221e;
+    --borde: #3a342e;
+    --texto: #f3efea;
+    --texto-suave: #b5ada3;
+
+    --primario: #5fb8bd;
+    --primario-hover: #7fc8cc;
+    --texto-sobre-primario: #0b2224;
+
+    --acento: #e8743b;
+    --acento-boton: #c2521d;
+    --acento-boton-hover: #a8441a;
+    --texto-sobre-acento: #ffffff;
+
+    --exito: #4cc283;
+    --estrella: #f2b84b;
+    --error: #ff8a80;
+    --foco: #7fc8cc;
+
+    --sombra-suave: 0 1px 2px rgb(0 0 0 / 0.4), 0 4px 12px rgb(0 0 0 / 0.3);
+    --sombra-media: 0 2px 4px rgb(0 0 0 / 0.45), 0 8px 24px rgb(0 0 0 / 0.35);
+  }
+}
+
+@theme inline {
+  --color-fondo: var(--fondo);
+  --color-superficie: var(--superficie);
+  --color-superficie-suave: var(--superficie-suave);
+  --color-borde: var(--borde);
+  --color-texto: var(--texto);
+  --color-texto-suave: var(--texto-suave);
+  --color-primario: var(--primario);
+  --color-primario-hover: var(--primario-hover);
+  --color-texto-sobre-primario: var(--texto-sobre-primario);
+  --color-acento: var(--acento);
+  --color-acento-boton: var(--acento-boton);
+  --color-acento-boton-hover: var(--acento-boton-hover);
+  --color-texto-sobre-acento: var(--texto-sobre-acento);
+  --color-exito: var(--exito);
+  --color-estrella: var(--estrella);
+  --color-error: var(--error);
+  --color-foco: var(--foco);
+
+  --font-sans: var(--fuente-texto);
+  --font-titulos: var(--fuente-titulos);
+
+  /* Radios de 12 a 16 px y rejilla de 8 px (sección 9). */
+  --radius-tarjeta: 16px;
+  --radius-control: 12px;
+  --shadow-suave: var(--sombra-suave);
+  --shadow-media: var(--sombra-media);
+
+  /* Animaciones (sección 10). */
+  --ease-marca: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+html {
+  /* Texto base de 16 px en móvil. */
+  font-size: 100%;
+}
+
+body {
+  background: var(--fondo);
+  color: var(--texto);
+  font-family: var(--fuente-texto), system-ui, sans-serif;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--fuente-titulos), system-ui, sans-serif;
+}
+
+h1 {
+  font-size: clamp(1.75rem, 1.4rem + 1.6vw, 2.75rem);
+  line-height: 1.15;
+  font-weight: 800;
+}
+
+/* Foco siempre visible (WCAG 2.4.7). */
+:focus-visible {
+  outline: 3px solid var(--foco);
+  outline-offset: 2px;
+}
+
+.cifras {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
