@@ -1,6 +1,6 @@
 # CLAUDE.md: reglas del proyecto webServicios
 
-La especificación completa está en `docs/SPEC.md` (y el modelo de datos en el Anexo A o en `docs/modelo-datos.md`). Léela antes de cada fase. Estas reglas se aplican siempre y tienen prioridad si algo parece contradecirlas.
+La especificación completa está en `docs/SPEC.md`. El modelo de datos vinculante es `docs/modelo-datos.md` (v2, aprobado en la fase 0), que sustituye al Anexo A de la especificación; los motivos de cada cambio están en `docs/fase-0-revision-modelo.md`. Léelos antes de cada fase. Estas reglas se aplican siempre y tienen prioridad si algo parece contradecirlas.
 
 ## Entorno
 
@@ -23,7 +23,8 @@ La especificación completa está en `docs/SPEC.md` (y el modelo de datos en el 
 ## Seguridad (no negociable)
 
 - **RLS activada en todas las tablas** de los esquemas expuestos. Prohibido desactivarla o usar la secret key (`service_role`) para resolver un error de permisos: se corrige la política y se explica.
-- La secret key de Supabase (`sb_secret_…`) solo en módulos con `import "server-only"` y solo en los cuatro usos de la sección 12.2. Ninguna variable `NEXT_PUBLIC_` contiene un secreto.
+- La secret key de Supabase (`sb_secret_…`) solo en módulos con `import "server-only"` y solo en los cinco usos de la sección 12.2: el cron, el webhook de Resend, las tareas de admin, el despachador de la `email_outbox` y el procesador de pagos (más el webhook de Stripe en la fase 9). Ninguna variable `NEXT_PUBLIC_` contiene un secreto.
+- Las RPC que puede llamar `anon` y que escriben exigen la firma HMAC del servidor (`SERVER_RPC_SECRET`), verificada en Postgres.
 - Toda regla de negocio, permiso, cálculo de importes y transición de estado vive **también en Postgres** (funciones, triggers, restricciones). Las Server Actions son una capa más, nunca la única. El navegador es un cliente hostil.
 - Importes en céntimos (`bigint`). Los totales los calcula la base de datos.
 - Todo texto de usuario pasa por el filtro de contacto y se renderiza como texto, nunca como HTML.
